@@ -1,0 +1,49 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    @apply bg-background text-foreground font-sans;
+    font-feature-settings: "cv11", "ss01";
+  }
+  * {
+    @apply border-border;
+  }
+  ::selection {
+    background: #dbe6fb;
+  }
+}
+
+@layer components {
+  .eyebrow {
+    @apply text-[11px] font-medium uppercase tracking-eyebrow text-primary;
+  }
+  .label-caps {
+    @apply text-[11px] font-medium uppercase tracking-[0.1em] text-ink-muted;
+  }
+}
+
+/* Agent markdown-ish output */
+.agent-prose table {
+  @apply my-2 w-full border-collapse text-xs;
+}
+.agent-prose th {
+  @apply border-b border-border px-2 py-1 text-left font-medium text-ink-muted;
+}
+.agent-prose td {
+  @apply border-b border-border/60 px-2 py-1 align-top;
+}
+.agent-prose a {
+  @apply text-primary underline underline-offset-2;
+}
+.agent-prose p {
+  @apply my-1.5;
+}
+.agent-prose ul {
+  @apply my-1.5 list-disc pl-4;
+}

@@ -1,0 +1,332 @@
+// Portline data model
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum OrgType {
+  EXPORTER
+  BUYER
+}
+
+enum UserRole {
+  EXPORTER_ADMIN
+  BUYER
+}
+
+enum Currency {
+  USD
+  EUR
+}
+
+enum Incoterm {
+  FOB
+  CIF
+}
+
+enum OrderStatus {
+  PENDING_APPROVAL
+  CONFIRMED
+  IN_TRANSIT
+  COMPLETED
+  CANCELLED
+}
+
+enum SampleStatus {
+  REQUESTED
+  APPROVED
+  SHIPPED
+  DELIVERED
+  REJECTED
+}
+
+enum MilestoneStep {
+  ORDER_CONFIRMED
+  DOCS_READY
+  CUSTOMS_CLEARANCE
+  BILL_OF_LADING_ISSUED
+  GOODS_RECEIVED
+}
+
+enum ShipmentStatus {
+  BOOKED
+  IN_TRANSIT
+  CUSTOMS
+  DELIVERED
+}
+
+enum DocumentType {
+  PROFORMA_INVOICE
+  PACKING_LIST
+  COMMERCIAL_INVOICE
+  PHYTOSANITARY
+  CERTIFICATE_OF_ORIGIN
+  BILL_OF_LADING
+}
+
+enum DocumentStatus {
+  MISSING
+  PENDING_REVIEW
+  APPROVED
+  ISSUED
+}
+
+enum ApiKeyScope {
+  READ_ONLY
+  READ_WRITE
+}
+
+enum AuditSource {
+  MCP
+  AGENT
+}
+
+enum AuditStatus {
+  SUCCESS
+  ERROR
+  DENIED
+}
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  type      OrgType
+  country   String
+  city      String?
+  address   String?
+  taxId     String?
+  email     String?
+  phone     String?
+  createdAt DateTime @default(now())
+
+  users          User[]
+  products       Product[]
+  exportedOrders Order[]         @relation("ExporterOrders")
+  boughtOrders   Order[]         @relation("BuyerOrders")
+  sampleRequests SampleRequest[]
+  apiKeys        ApiKey[]
+  auditLogs      AiAuditLog[]
+}
+
+model User {
+  id             String   @id @default(cuid())
+  email          String   @unique
+  name           String
+  passwordHash   String
+  role           UserRole
+  title          String?
+  organizationId String
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  apiKeys      ApiKey[]
+  auditLogs    AiAuditLog[]
+  sampleReqs   SampleRequest[]
+
+  @@index([organizationId])
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  sku         String   @unique
+  name        String
+  category    String
+  origin      String
+  grade       String
+  moisturePct Decimal  @db.Decimal(5, 2)
+  moqMt       Decimal  @db.Decimal(10, 2)
+  stockMt     Decimal  @db.Decimal(10, 2)
+  currency    Currency @default(USD)
+  fobPrice    Decimal  @db.Decimal(12, 2) // per metric ton
+  cifPrice    Decimal  @db.Decimal(12, 2) // per metric ton (reference to Rotterdam / main EU ports)
+  hsCode      String
+  packaging   String
+  description String?
+  active      Boolean  @default(true)
+  exporterId  String
+  createdAt   DateTime @default(now())
+
+  exporter       Organization    @relation(fields: [exporterId], references: [id], onDelete: Cascade)
+  orderItems     OrderItem[]
+  sampleRequests SampleRequest[]
+
+  @@index([exporterId])
+  @@index([category])
+}
+
+model SampleRequest {
+  id                   String       @id @default(cuid())
+  code                 String       @unique // e.g. SO-0084
+  productId            String
+  buyerOrgId           String
+  requestedById        String
+  status               SampleStatus @default(REQUESTED)
+  quantityKg           Decimal      @db.Decimal(8, 2)
+  destinationCountry   String
+  destinationAddress   String?
+  courier              String       @default("DHL Express")
+  shippingEstimateUsd  Decimal      @db.Decimal(10, 2)
+  notes                String?
+  deliveredAt          DateTime?
+  reviewRating         Int?
+  reviewOutcome        String?
+  reviewNotes          String?
+  reviewedAt           DateTime?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  product     Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  buyerOrg    Organization @relation(fields: [buyerOrgId], references: [id], onDelete: Cascade)
+  requestedBy User         @relation(fields: [requestedById], references: [id])
+
+  @@index([buyerOrgId])
+  @@index([productId])
+}
+
+model Order {
+  id              String      @id @default(cuid())
+  code            String      @unique // e.g. PO-24031
+  exporterOrgId   String
+  buyerOrgId      String
+  status          OrderStatus @default(PENDING_APPROVAL)
+  incoterm        Incoterm    @default(FOB)
+  currency        Currency    @default(USD)
+  portOfLoading   String
+  portOfDischarge String
+  paymentTerms      String      @default("30% advance, 70% against copy of B/L")
+  totalAmount       Decimal     @db.Decimal(14, 2)
+  notes             String?
+  deliveryCondition String?
+  reviewRating      Int?
+  reviewNotes       String?
+  reviewedAt        DateTime?
+  createdAt         DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  exporter  Organization    @relation("ExporterOrders", fields: [exporterOrgId], references: [id], onDelete: Cascade)
+  buyer     Organization    @relation("BuyerOrders", fields: [buyerOrgId], references: [id], onDelete: Cascade)
+  items     OrderItem[]
+  shipment  Shipment?
+  documents TradeDocument[]
+
+  @@index([exporterOrgId])
+  @@index([buyerOrgId])
+}
+
+model OrderItem {
+  id            String  @id @default(cuid())
+  orderId       String
+  productId     String
+  quantityMt    Decimal @db.Decimal(10, 2)
+  unitPrice     Decimal @db.Decimal(12, 2) // per MT, in order currency
+  bags          Int
+  netWeightKg   Decimal @db.Decimal(12, 2)
+  grossWeightKg Decimal @db.Decimal(12, 2)
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@index([orderId])
+}
+
+model Shipment {
+  id            String         @id @default(cuid())
+  code          String         @unique // e.g. SHP-2048
+  orderId       String         @unique
+  status        ShipmentStatus @default(BOOKED)
+  carrier       String?
+  vessel        String?
+  voyage        String?
+  containerNo   String?
+  containerType String?        @default("20' GP")
+  originPort    String
+  originCode    String
+  destPort      String
+  destCode      String
+  etd           DateTime?
+  eta           DateTime?
+  deliveredAt   DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  order      Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  milestones ShipmentMilestone[]
+}
+
+model ShipmentMilestone {
+  id          String        @id @default(cuid())
+  shipmentId  String
+  step        MilestoneStep
+  position    Int
+  completedAt DateTime?
+  note        String?
+
+  shipment Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@unique([shipmentId, step])
+  @@index([shipmentId])
+}
+
+model TradeDocument {
+  id          String         @id @default(cuid())
+  orderId     String
+  type        DocumentType
+  status      DocumentStatus @default(MISSING)
+  referenceNo String?
+  issuedAt    DateTime?
+  dueAt       DateTime?
+  note        String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, type])
+  @@index([orderId])
+}
+
+model ApiKey {
+  id             String      @id @default(cuid())
+  name           String
+  prefix         String // first chars, safe to display
+  keyHash        String      @unique // sha256 of the full key
+  scope          ApiKeyScope @default(READ_ONLY)
+  userId         String
+  organizationId String
+  lastUsedAt     DateTime?
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime    @default(now())
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  auditLogs    AiAuditLog[]
+
+  @@index([organizationId])
+}
+
+model AiAuditLog {
+  id             String      @id @default(cuid())
+  source         AuditSource
+  toolName       String
+  scopeUsed      ApiKeyScope?
+  input          Json?
+  outputSummary  String?
+  status         AuditStatus
+  durationMs     Int         @default(0)
+  apiKeyId       String?
+  userId         String?
+  organizationId String
+  createdAt      DateTime    @default(now())
+
+  apiKey       ApiKey?      @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+}
