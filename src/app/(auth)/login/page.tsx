@@ -29,6 +29,11 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
               Demo users were not found. Run <code>npm run db:seed</code> first.
             </p>
           )}
+          {error === "db" && (
+            <p className="mt-4 rounded-md bg-status-danger-bg p-3 text-sm text-status-danger">
+              Database is unreachable. Start local PostgreSQL with <code>npm run db:local</code> (or check <code>DATABASE_URL</code> in <code>.env</code>).
+            </p>
+          )}
           <LoginForm />
           <p className="mt-6 text-xs text-ink-muted">
             Demo password for every seeded account: <code className="rounded bg-secondary px-1 py-0.5">{DEMO_PASSWORD}</code>

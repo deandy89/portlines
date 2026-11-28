@@ -182,3 +182,28 @@ curl -X POST http://localhost:3000/api/mcp \
 # Run automated MCP & PDF verification against the running server
 npm run test:mcp
 ```
+
+---
+
+## Deploying to Vercel
+
+1. **Provision PostgreSQL (Neon or Supabase):**
+   - Create a hosted PostgreSQL database (via Vercel Marketplace Neon/Supabase or directly).
+   - Copy both the **pooled** connection string (`DATABASE_URL`) and the **direct** connection string (`DIRECT_URL`).
+
+2. **Push the Schema & Seed Demo Data to Production DB:**
+   ```bash
+   DATABASE_URL="<DIRECT_URL>" DIRECT_URL="<DIRECT_URL>" npx prisma db push
+   DATABASE_URL="<DIRECT_URL>" DIRECT_URL="<DIRECT_URL>" npm run db:seed
+   ```
+
+3. **Configure Environment Variables in Vercel Project Settings:**
+   - `DATABASE_URL` *(Secret)* — pooled Postgres URL
+   - `DIRECT_URL` *(Secret)* — direct Postgres URL
+   - `AUTH_SECRET` *(Secret)* — random string ($\ge$ 32 chars, e.g. `openssl rand -base64 32`)
+   - `NEXT_PUBLIC_APP_URL` *(Optional Config)* — e.g. `https://your-project.vercel.app` (falls back automatically to Vercel's `VERCEL_PROJECT_PRODUCTION_URL` / `VERCEL_URL` if unset)
+   - `GOOGLE_GENERATIVE_AI_API_KEY` or `ANTHROPIC_API_KEY` *(Optional Secret)* — enables full LLM reasoning in the built-in Trade Agent
+
+4. **Deploy:**
+   - Import the GitHub repository (`deandy89/portlines`) in the Vercel Dashboard, or deploy from CLI with `npx vercel --prod`.
+   - Verify the deployment via `GET https://<your-domain>/api/health` (`{"ok":true,"db":"connected"}`).

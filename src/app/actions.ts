@@ -40,14 +40,26 @@ const str = (fd: FormData, k: string) => {
 export async function loginAction(_prev: ActionResult | null, fd: FormData): Promise<ActionResult> {
   const parsed = loginInput.safeParse({ email: str(fd, "email") ?? "", password: str(fd, "password") ?? "" });
   if (!parsed.success) return zodFail(parsed.error);
-  const user = await prisma.user.findUnique({ where: { email: parsed.data.email.toLowerCase() } });
+  let user = null;
+  try {
+    user = await prisma.user.findUnique({ where: { email: parsed.data.email.toLowerCase() } });
+  } catch (e) {
+    console.error("[loginAction] database error:", e);
+    return { ok: false, error: "Database is unreachable. Start local Postgres (`npm run db:local`) or check DATABASE_URL." };
+  }
   if (!user || !verifyPassword(parsed.data.password, user.passwordHash)) return { ok: false, error: "Invalid email or password." };
   await createSession(user.id);
   redirect("/overview");
 }
 
 export async function demoLoginAction(role: "exporter" | "buyer") {
-  const user = await prisma.user.findUnique({ where: { email: DEMO_ACCOUNTS[role].email } });
+  let user = null;
+  try {
+    user = await prisma.user.findUnique({ where: { email: DEMO_ACCOUNTS[role].email } });
+  } catch (e) {
+    console.error("[demoLoginAction] database error:", e);
+    redirect("/login?error=db");
+  }
   if (!user) redirect("/login?error=seed");
   await createSession(user.id);
   redirect("/overview");
