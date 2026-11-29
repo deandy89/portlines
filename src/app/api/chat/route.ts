@@ -19,8 +19,20 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 function pickModel() {
-  if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) return google(process.env.AI_MODEL_GOOGLE || "gemini-3.8-flash");
-  if (process.env.ANTHROPIC_API_KEY) return anthropic(process.env.AI_MODEL_ANTHROPIC || "claude-sonnet-4-5");
+  if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
+    return {
+      provider: "google" as const,
+      modelId: process.env.AI_MODEL_GOOGLE || "gemini-3.8-flash",
+      model: google(process.env.AI_MODEL_GOOGLE || "gemini-3.8-flash"),
+    };
+  }
+  if (process.env.ANTHROPIC_API_KEY) {
+    return {
+      provider: "anthropic" as const,
+      modelId: process.env.AI_MODEL_ANTHROPIC || "claude-sonnet-4-5",
+      model: anthropic(process.env.AI_MODEL_ANTHROPIC || "claude-sonnet-4-5"),
+    };
+  }
   return null;
 }
 
@@ -30,9 +42,9 @@ export async function POST(req: Request) {
 
   const { messages }: { messages: UIMessage[] } = await req.json();
   const ctx = sessionToolContext(user);
-  const model = pickModel();
+  const picked = pickModel();
 
-  if (!model) return offlineAgent(messages, ctx);
+  if (!picked) return offlineAgent(messages, ctx);
 
   const system = [
     `You are the Portline Trade Agent, an assistant for B2B agricultural export trade.`,
@@ -47,12 +59,18 @@ export async function POST(req: Request) {
     `After a tool returns a PDF link, present it as a markdown link. Keep answers concise; use short tables for lists. Prices are per metric ton (MT).`,
   ].join("\n");
 
+  console.info("[chat] starting stream", { provider: picked.provider, modelId: picked.modelId });
   const result = streamText({
-    model,
+    model: picked.model,
     system,
     messages: convertToModelMessages(messages),
     tools: buildAiTools(ctx),
     stopWhen: stepCountIs(6),
+    maxRetries: 0,
+    abortSignal: AbortSignal.timeout(35_000),
+    ...(picked.provider === "google"
+      ? { providerOptions: { google: { thinkingConfig: { thinkingLevel: "minimal" } } } }
+      : {}),
     onError: ({ error }) => {
       console.error("[chat] stream error:", error);
     },
