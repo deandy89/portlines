@@ -19,8 +19,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 function pickModel() {
-  if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) return google(process.env.AI_MODEL_GOOGLE ?? "gemini-2.5-flash");
-  if (process.env.ANTHROPIC_API_KEY) return anthropic(process.env.AI_MODEL_ANTHROPIC ?? "claude-sonnet-4-5");
+  if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) return google(process.env.AI_MODEL_GOOGLE || "gemini-3.8-flash");
+  if (process.env.ANTHROPIC_API_KEY) return anthropic(process.env.AI_MODEL_ANTHROPIC || "claude-sonnet-4-5");
   return null;
 }
 
@@ -53,8 +53,16 @@ export async function POST(req: Request) {
     messages: convertToModelMessages(messages),
     tools: buildAiTools(ctx),
     stopWhen: stepCountIs(6),
+    onError: ({ error }) => {
+      console.error("[chat] stream error:", error);
+    },
   });
-  return result.toUIMessageStreamResponse();
+  return result.toUIMessageStreamResponse({
+    onError: (error) => {
+      if (error instanceof Error) return error.message;
+      return "Trade Agent failed to respond. Check your LLM API key or model configuration.";
+    },
+  });
 }
 
 /* -------------------------------------------------------------------------- */
