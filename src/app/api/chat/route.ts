@@ -5,6 +5,7 @@ import {
   createUIMessageStreamResponse,
   stepCountIs,
   streamText,
+  type LanguageModel,
   type UIMessage,
 } from "ai";
 import { google } from "@ai-sdk/google";
@@ -18,22 +19,25 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-function pickModel() {
+const GOOGLE_FALLBACK_MODELS = [
+  "gemini-3.8-flash",
+  "gemini-3.7-flash",
+  "gemini-3.5-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3-flash",
+];
+
+function pickModels(): { label: string; model: LanguageModel }[] {
   if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
-    return {
-      provider: "google" as const,
-      modelId: process.env.AI_MODEL_GOOGLE || "gemini-3.8-flash",
-      model: google(process.env.AI_MODEL_GOOGLE || "gemini-3.8-flash"),
-    };
+    const preferred = process.env.AI_MODEL_GOOGLE?.trim();
+    const ids = preferred ? [preferred, ...GOOGLE_FALLBACK_MODELS.filter((m) => m !== preferred)] : GOOGLE_FALLBACK_MODELS;
+    return ids.map((id) => ({ label: id, model: google(id) }));
   }
   if (process.env.ANTHROPIC_API_KEY) {
-    return {
-      provider: "anthropic" as const,
-      modelId: process.env.AI_MODEL_ANTHROPIC || "claude-sonnet-4-5",
-      model: anthropic(process.env.AI_MODEL_ANTHROPIC || "claude-sonnet-4-5"),
-    };
+    const id = process.env.AI_MODEL_ANTHROPIC?.trim() || "claude-sonnet-4-5";
+    return [{ label: id, model: anthropic(id) }];
   }
-  return null;
+  return [];
 }
 
 export async function POST(req: Request) {
@@ -42,9 +46,9 @@ export async function POST(req: Request) {
 
   const { messages }: { messages: UIMessage[] } = await req.json();
   const ctx = sessionToolContext(user);
-  const picked = pickModel();
+  const candidates = pickModels();
 
-  if (!picked) return offlineAgent(messages, ctx);
+  if (candidates.length === 0) return offlineAgent(messages, ctx);
 
   const system = [
     `You are the Portline Trade Agent, an assistant for B2B agricultural export trade.`,
@@ -59,32 +63,80 @@ export async function POST(req: Request) {
     `After a tool returns a PDF link, present it as a markdown link. Keep answers concise; use short tables for lists. Prices are per metric ton (MT).`,
   ].join("\n");
 
-  console.info("[chat] starting stream", { provider: picked.provider, modelId: picked.modelId });
-  const result = streamText({
-    model: picked.model,
-    system,
-    messages: await convertToModelMessages(messages),
-    tools: buildAiTools(ctx),
-    stopWhen: stepCountIs(6),
-    maxRetries: 1,
-    abortSignal: AbortSignal.timeout(45_000),
-    onError: ({ error }) => {
-      console.error("[chat] stream error:", error);
+  const modelMessages = await convertToModelMessages(messages);
+  const tools = buildAiTools(ctx);
+
+  const stream = createUIMessageStream({
+    async execute({ writer }) {
+      let lastError = "";
+      for (const candidate of candidates) {
+        let emittedContent = false;
+        let streamFailed = false;
+        try {
+          console.info("[chat] trying model", candidate.label);
+          const result = streamText({
+            model: candidate.model,
+            system,
+            messages: modelMessages,
+            tools,
+            stopWhen: stepCountIs(6),
+            maxRetries: 0,
+            abortSignal: AbortSignal.timeout(14_000),
+            onError: ({ error }) => {
+              console.warn(`[chat] ${candidate.label} error:`, error instanceof Error ? error.message : error);
+            },
+          });
+
+          const uiStream = result.toUIMessageStream({
+            sendStart: false,
+            sendFinish: false,
+            onError: (err) => (err instanceof Error ? err.message : String(err)),
+          });
+
+          const reader = uiStream.getReader();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value.type === "error" || value.type === "abort") {
+              lastError = value.type === "error" ? value.errorText : "Request timed out.";
+              streamFailed = true;
+              if (emittedContent) writer.write(value);
+              break;
+            }
+            if (value.type === "text-delta" || value.type === "tool-input-start" || value.type === "tool-input-available") {
+              emittedContent = true;
+            }
+            writer.write(value);
+          }
+          if (!streamFailed) return;
+          if (emittedContent) return; // partial response already sent, don't duplicate
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : String(err);
+          console.warn(`[chat] ${candidate.label} failed:`, lastError);
+          if (emittedContent) {
+            writer.write({ type: "error", errorText: lastError });
+            return;
+          }
+        }
+      }
+
+      // All LLM candidates failed before emitting content — fall back to direct tool execution so the user isn't blocked.
+      console.warn("[chat] all models unavailable, using direct tool fallback:", lastError);
+      const id = randomUUID();
+      const notice = `_Upstream AI models are temporarily busy (${lastError || "high demand"}). Showing a direct tool result instead:_\n\n`;
+      const text = await offlineAnswer(lastUserText(messages), ctx, notice);
+      writer.write({ type: "text-start", id });
+      writer.write({ type: "text-delta", id, delta: text });
+      writer.write({ type: "text-end", id });
     },
   });
-  return createUIMessageStreamResponse({
-    stream: result.toUIMessageStream({
-      onError: (error) => {
-        if (error instanceof Error) return error.message;
-        return "Trade Agent failed to respond. Check your LLM API key or model configuration.";
-      },
-    }),
-  });
+
+  return createUIMessageStreamResponse({ stream });
 }
 
 /* -------------------------------------------------------------------------- */
-/* Offline fallback — no LLM key configured. Routes simple intents to the same */
-/* shared tools so the panel is still demoable. Clearly labelled to the user.  */
+/* Offline fallback — no LLM key configured (or upstream temporarily busy).   */
+/* Routes simple intents to the same shared tools so the panel always works.  */
 /* -------------------------------------------------------------------------- */
 
 function lastUserText(messages: UIMessage[]) {
@@ -94,10 +146,13 @@ function lastUserText(messages: UIMessage[]) {
 
 const KEYWORDS = ["coffee", "robusta", "arabica", "copra", "coconut", "pepper", "clove", "nutmeg", "cinnamon", "ginger", "vanilla", "cocoa", "cashew", "turmeric", "spice"];
 
-async function offlineAnswer(text: string, ctx: Parameters<typeof executeTool>[1]) {
+async function offlineAnswer(
+  text: string,
+  ctx: Parameters<typeof executeTool>[1],
+  header = "_Offline mode — set `GOOGLE_GENERATIVE_AI_API_KEY` or `ANTHROPIC_API_KEY` for full natural-language reasoning. Showing a direct tool result:_\n\n",
+) {
   const lower = text.toLowerCase();
   const order = /\b(PO-\d+|SHP-\d+)\b/i.exec(text)?.[1];
-  const header = "_Offline mode — set `GOOGLE_GENERATIVE_AI_API_KEY` or `ANTHROPIC_API_KEY` for full natural-language reasoning. Showing a direct tool result:_\n\n";
   const tool = (name: string) => portlineTools.find((t) => t.name === name)!;
   try {
     if (/document|phyto|certificate|origin|bill of lading|b\/l|compliance/.test(lower)) {
