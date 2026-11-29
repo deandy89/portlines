@@ -69,7 +69,7 @@ export async function POST(req: Request) {
     maxRetries: 0,
     abortSignal: AbortSignal.timeout(35_000),
     ...(picked.provider === "google"
-      ? { providerOptions: { google: { thinkingConfig: { thinkingLevel: "minimal" } } } }
+      ? { providerOptions: { google: { thinkingConfig: { thinkingLevel: "low" } } } }
       : {}),
     onError: ({ error }) => {
       console.error("[chat] stream error:", error);
