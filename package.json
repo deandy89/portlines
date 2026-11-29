@@ -21,9 +21,9 @@
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^2.0.117",
-    "@ai-sdk/google": "^2.0.115",
-    "@ai-sdk/react": "^2.0.297",
+    "@ai-sdk/anthropic": "^4.0.111",
+    "@ai-sdk/google": "^4.0.128",
+    "@ai-sdk/react": "^4.0.189",
     "@fontsource-variable/inter": "^5.3.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@prisma/client": "^6.19.3",
@@ -33,7 +33,7 @@
     "@radix-ui/react-slot": "^1.5.0",
     "@radix-ui/react-tabs": "^1.2.1",
     "@react-pdf/renderer": "^4.9.1",
-    "ai": "^5.0.294",
+    "ai": "^7.0.184",
     "autoprefixer": "^10.7.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

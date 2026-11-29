@@ -63,23 +63,22 @@ export async function POST(req: Request) {
   const result = streamText({
     model: picked.model,
     system,
-    messages: convertToModelMessages(messages),
+    messages: await convertToModelMessages(messages),
     tools: buildAiTools(ctx),
     stopWhen: stepCountIs(6),
-    maxRetries: 0,
-    abortSignal: AbortSignal.timeout(35_000),
-    ...(picked.provider === "google"
-      ? { providerOptions: { google: { thinkingConfig: { thinkingLevel: "low" } } } }
-      : {}),
+    maxRetries: 1,
+    abortSignal: AbortSignal.timeout(45_000),
     onError: ({ error }) => {
       console.error("[chat] stream error:", error);
     },
   });
-  return result.toUIMessageStreamResponse({
-    onError: (error) => {
-      if (error instanceof Error) return error.message;
-      return "Trade Agent failed to respond. Check your LLM API key or model configuration.";
-    },
+  return createUIMessageStreamResponse({
+    stream: result.toUIMessageStream({
+      onError: (error) => {
+        if (error instanceof Error) return error.message;
+        return "Trade Agent failed to respond. Check your LLM API key or model configuration.";
+      },
+    }),
   });
 }
 
